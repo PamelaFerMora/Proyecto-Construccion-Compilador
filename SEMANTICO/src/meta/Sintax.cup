@@ -1,0 +1,2075 @@
+package meta;
+
+import java_cup.runtime.Symbol;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Stack;
+
+parser code
+{:
+    TablaSimbolos tablaSimbolos = new TablaSimbolos();
+    Stack<Map<String, String>> pilaSemantica = new Stack<>();
+    public Stack<String> pilaNombresAmbitos = new Stack<>();
+    private List<String> errores = new ArrayList<>();
+    private List<String> erroresSem = new ArrayList<>();
+    private Symbol s;
+    private Stack<String> pilaParametros = new Stack<>();
+
+    Stack<String> contextStack = new Stack<>();
+
+    // Bloque de inicialización
+    {
+        pilaSemantica.push(new HashMap<>()); // Ámbito global
+    }
+
+    // Método para manejar nuevos ámbitos
+    public void nuevoAmbito() {
+        pilaSemantica.push(new HashMap<>()); // Crear un nuevo ámbito
+    }
+
+    // Método para cerrar un ámbito
+    public Map<String, String> cerrarAmbito() {
+        if (pilaSemantica.size() > 1) { // Evitar cerrar el ámbito global
+            return pilaSemantica.pop();
+        } else {
+            System.err.println("Error: Se intentó cerrar el ámbito global. Restaurando pila.");
+            return null;
+        }
+    }
+
+
+    // Método para buscar en la pila semántica
+    public String buscarEnPila(String nombreVariable) {
+        for (int i = pilaSemantica.size() - 1; i >= 0; i--) {
+            Map<String, String> ambito = pilaSemantica.get(i);
+            if (ambito.containsKey(nombreVariable)) {
+                return ambito.get(nombreVariable); // Retornar el tipo
+            }
+        }
+        return null; // No encontrado
+    }
+
+    public void syntax_error(Symbol s){
+        this.s = s;
+    }
+
+    public void unrecovered_syntax_error(Symbol s) throws java.lang.Exception{
+        this.s = s;
+        errores.add(String.format("Error sintáctico fatal en línea %d, columna %d: No se pudo recuperar del error",
+            s.right, s.left));
+    }
+
+    public void report_error(String message, Object info) {
+        errores.add(message);
+    }
+
+    public Symbol getS() {
+        return this.s;
+    }
+
+    public List<String> getErrores() {
+        return this.errores;
+    }
+
+    public void imprimirPilaSemantica() {
+        System.out.println("\n--- Estado de la Pila Semántica ---");
+        for (int i = 0; i < pilaSemantica.size(); i++) {
+            System.out.println("Ámbito " + (i == 0 ? "Global" : "Local #" + i) + ": " + pilaSemantica.get(i));
+        }
+        System.out.println("-----------------------------------\n");
+    }
+
+    public void imprimirPilaNombresAmbitos() {
+        System.out.println("\n--- Estado de la Pila de Nombres de Ámbitos ---");
+        if (pilaNombresAmbitos.isEmpty()) {
+            System.out.println("La pila de nombres de ámbitos está vacía.");
+        } else {
+            for (int i = pilaNombresAmbitos.size() - 1; i >= 0; i--) {
+                String nombreAmbito = pilaNombresAmbitos.get(i);
+                System.out.println((i == pilaNombresAmbitos.size() - 1 ? "Ámbito Actual: " : "Ámbito Padre: ") + nombreAmbito);
+            }
+        }
+        System.out.println("-----------------------------------------------\n");
+    }
+
+    // Registrar el nombre del ámbito actual
+    public void registrarNombreAmbito(String nombreAmbito) {
+        pilaNombresAmbitos.push(nombreAmbito);
+    }
+
+    // Obtener el nombre del ámbito actual
+    public String obtenerNombreAmbitoActual() {
+        if (!pilaNombresAmbitos.isEmpty()) {
+            return pilaNombresAmbitos.peek();
+        }
+        return "global";
+    }
+
+    // Cerrar el registro del ámbito actual
+    public void cerrarNombreAmbito() {
+        if (!pilaNombresAmbitos.isEmpty()) {
+            pilaNombresAmbitos.pop();
+        }
+    }
+
+    public List<String> getErroresSem() {
+        return this.erroresSem;
+    }
+
+    public void reportarErrSem(String message) {
+        erroresSem.add(message);
+    }
+
+    // Entrada a un bloque permitido
+    void enterContext(String context) {
+        contextStack.push(context);
+    }
+
+    // Salida de un bloque permitido
+    void exitContext() {
+        if (!contextStack.isEmpty()) {
+            contextStack.pop();
+        }
+    }
+
+    // Validación de break
+    void validateBreak() {
+        if (!contextStack.contains("SWITCH") && !contextStack.contains("LOOP")) {
+            System.err.println("Error semántico: 'break' fuera de un bloque permitido.");
+            String mensaje = "Error semántico: 'break' fuera de un bloque permitido.";
+            erroresSem.add(mensaje);
+        }
+    }
+
+    // Validación de continue
+    void validateContinue() {
+        if (!contextStack.contains("LOOP")) {
+            System.err.println("Error semántico: 'continue' fuera de un bucle.");
+            String mensaje = "Error semántico: 'continue' fuera de un bucle.";
+            erroresSem.add(mensaje);
+        }
+    }
+:};
+
+// TERMINALES 
+terminal Break, Case, Char, Const, Continue, Default, Do, Else, For,
+    If, Int, Long, Return, Short, Switch, Void, While, 
+    Incremento, Decremento, Igualdad, MayorIgual, Mayor, MenorIgual, 
+    Menor, Desigualdad, Or, And, Not, Asignacion, Suma, Resta, 
+    Multiplicacion, Division, Modulo, ParentesisA, ParentesisC, 
+    LlaveA, LlaveC, AsignacionSuma, AsignacionResta, AsignacionMultiplicacion,
+    AsignacionDivision, ComaSimple, PuntoComa, DosPuntos, COMENTARIO_NO_FINALIZADO,
+    CARACTER_NO_DEFINIDO, STRING_NO_CERRADO, CHAR_NO_CERRADO, Preprocesador, 
+    Decimal, Octal, Hexadecimal, Flotante, Identificador, Literal, Read, Write, Espacios,
+    Operador, NUMERO_INCOMPLETO, IDENTIFICADOR_INVALIDO, IDENTIFICADOR_NO_VALIDO, Reservada;
+
+// NO TERMINALES
+non terminal INICIO, GLOBAL, FUNCION, DECLARACION, DECLARACION_GLOBAL, DECLARACION_FOR, IF, IF_ELSE, SWITCHPAC, SWITCHLAC,
+    WHILE, DO_WHILE, FOR, SENTENCIA_BOOLEANA, SENTENCIA_FOR, SENTENCIA, SENTENCIA_LIST, CASE_STATEMENT_LIST, EXP_NUMEROS,
+    Numero, Op_relacional, DECLARACION_FUNCIONALES, ReadStatement, WriteStatement, EXP_INT,DFPE, UNIONP,FUNCION_LLAMADA_LIST,
+    PARAMETROS_OPCIONALES, DECLARACION_OPCIONAL, LISTA_PARAMETROS, LISTA_DECLARACIONES, LISTA_EXPRESIONES,LLAVESCASEAYC,
+    LISTA_PFUNCION, CUERPO_FUNCION, SWITCH_STATEMENT, CASE_STATEMENT,EXP_BOOLEANA, DEFAULT_STATEMENT, 
+    BREAK_STATEMENT, CONTINUE_STATEMENT, RETURN_STATEMENT, LISTA_IDENTIFICADORES, LISTA_EXPRESIONES_ERROR, PREPROCESADORES, ERROR_DEFAULT,
+    LIERROR, PARENTESISDEAYC, LLAVESAYC, TIPADOF, ICPYC, FUNCIONSIMPLE, LISTAEXP, FUNCION_LLAMADA, PARENTESISDEAYCF, ELSE, FUNC_IDENT, 
+    ACCION_CREAR_AMBITO, ACCION_CERRAR_AMBITO, ACCION_CERRAR_AMBITO_FF;
+non terminal String VAR_IDENT;
+non terminal String T_dato;
+non terminal String EXP;
+non terminal String DECLARACION_PFUNCION;
+
+// PRECEDENCIA
+precedence left Or;
+precedence left And;
+precedence nonassoc Igualdad, Desigualdad;
+precedence nonassoc Mayor, Menor, MayorIgual, MenorIgual;
+precedence left Suma, Resta,AsignacionSuma, AsignacionResta;
+precedence left Multiplicacion, Division, Modulo, AsignacionMultiplicacion, AsignacionDivision;
+precedence right Not;
+//precedence left ParentesisA, Identificador;
+precedence left If, Else;
+precedence left PuntoComa;
+
+start with INICIO;
+
+// Definición de tipos de datos
+T_dato ::= Int {: RESULT = "int"; :}
+         | Short {: RESULT = "short"; :}
+         | Char {: RESULT = "char"; :};
+
+
+Numero ::= Decimal {: RESULT = ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value.toString(); :}
+        | Flotante {: RESULT = ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value.toString(); :}
+        | Hexadecimal {: RESULT = ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value.toString(); :}
+        | Octal {: RESULT = ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value.toString(); :};
+
+
+Op_relacional ::= Igualdad 
+        | MayorIgual {: RESULT = ">="; :}
+        | Mayor {: RESULT = ">"; :}
+        | MenorIgual {: RESULT = "<="; :}
+        | Menor {: RESULT = "<"; :}
+        | Desigualdad {: RESULT = "!="; :};
+
+UNIONP ::= LISTA_PFUNCION 
+
+;
+
+PARENTESISDEAYC ::= 
+    ParentesisA UNIONP ParentesisC 
+    |ParentesisA ParentesisC 
+    |ParentesisA UNIONP error {: parser.syntax_error(cur_token); parser.report_error("Error en parametros \n", null); :} 
+    |ParentesisA error {: parser.syntax_error(cur_token); parser.report_error("Error en parametros \n", null); :} 
+    |ParentesisC UNIONP error {: parser.syntax_error(cur_token); parser.report_error("Error en parametros \n", null); :} 
+    |ParentesisC error {: parser.syntax_error(cur_token); parser.report_error("Error en parametros \n", null); :} 
+    |UNIONP ParentesisA error {: parser.syntax_error(cur_token); parser.report_error("Error en parametros \n", null); :} 
+    |UNIONP ParentesisC error {: parser.syntax_error(cur_token); parser.report_error("Error en parametros \n", null); :}
+    
+;
+LLAVESAYC ::= 
+    LlaveA SENTENCIA LlaveC |
+    LlaveA LlaveC |
+    LlaveA SENTENCIA error {: parser.syntax_error(cur_token); parser.report_error("Falta llave de cierre en el bloque \n", null); :} |
+    LlaveA error {: parser.syntax_error(cur_token); parser.report_error("Falta llave de cierre en el bloque \n", null); :} |
+    LlaveC SENTENCIA error {: parser.syntax_error(cur_token); parser.report_error("Falta llave de cierre en el bloque \n", null); :} |
+    LlaveC error {: parser.syntax_error(cur_token); parser.report_error("Falta llave de cierre en el bloque \n", null); :} |
+    SENTENCIA LlaveC error {: parser.syntax_error(cur_token); parser.report_error("Falta llave de cierre en el bloque \n", null); :} |
+    SENTENCIA LlaveA error {: parser.syntax_error(cur_token); parser.report_error("Falta llave de cierre en el bloque \n", null); :} |
+    SENTENCIA error {: parser.syntax_error(cur_token); parser.report_error("Faltan llaves en el bloque \n", null); :};
+
+INICIO ::= GLOBAL FUNCION | FUNCION | FUNCION GLOBAL error {: parser.syntax_error(cur_token); parser.report_error("No se pueden declarar variables fdf\n", null); :};
+
+GLOBAL ::= GLOBAL DECLARACION_GLOBAL | DECLARACION_GLOBAL;
+
+DECLARACION_GLOBAL ::= 
+    T_dato LISTA_IDENTIFICADORES PuntoComa 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String listaIdentificadores = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Declarando variables globales de tipo '" + tipo + "' con identificadores: " + listaIdentificadores);
+
+    // Registrar en el ámbito global
+    Map<String, String> ambitoGlobal = parser.pilaSemantica.firstElement();
+    String[] identificadores = listaIdentificadores.split(", ");
+
+    for (String identificador : identificadores) {
+        if (parser.tablaSimbolos.buscarSimboloPRUEBA(identificador, "global") != null) {
+            System.err.println("Error semántico GLOBAL: Variable global '" + identificador + "' ya está definida.");
+            String mensaje = "Error semántico: Variable global '" + identificador + "' ya está definida.";
+            parser.reportarErrSem(mensaje);
+        } else {
+            ambitoGlobal.put(identificador, tipo);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(identificador, tipo, "global", null);
+            System.out.println("Variable global '" + identificador + "' registrada como '" + tipo + "' en el ámbito global.");
+        }
+    }
+:}
+|
+
+
+    Long LISTA_IDENTIFICADORES PuntoComa 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String listaIdentificadores = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Declarando variables globales de tipo '" + tipo + "' con identificadores: " + listaIdentificadores);
+
+    // Registrar en el ámbito global
+    Map<String, String> ambitoGlobal = parser.pilaSemantica.firstElement();
+    String[] identificadores = listaIdentificadores.split(", ");
+
+    for (String identificador : identificadores) {
+        if (parser.tablaSimbolos.buscarSimboloPRUEBA(identificador, "global") != null) {
+            System.err.println("Error semántico GLOBAL: Variable global '" + identificador + "' ya está definida.");
+            String mensaje = "Error semántico: Variable global '" + identificador + "' ya está definida.";
+            parser.reportarErrSem(mensaje);
+        } else {
+            ambitoGlobal.put(identificador, tipo);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(identificador, tipo, "global", null);
+            System.out.println("Variable global '" + identificador + "' registrada como '" + tipo + "' en el ámbito global.");
+        }
+    }
+:}
+|
+
+
+    Long Long LISTA_IDENTIFICADORES PuntoComa 
+{:
+    String tipo = "long " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value);
+    String listaIdentificadores = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Declarando variables globales de tipo '" + tipo + "' con identificadores: " + listaIdentificadores);
+
+    // Registrar en el ámbito global
+    Map<String, String> ambitoGlobal = parser.pilaSemantica.firstElement();
+    String[] identificadores = listaIdentificadores.split(", ");
+
+    for (String identificador : identificadores) {
+        if (parser.tablaSimbolos.buscarSimboloPRUEBA(identificador, "global") != null) {
+            System.err.println("Error semántico GLOBAL: Variable global '" + identificador + "' ya está definida.");
+            String mensaje = "Error semántico: Variable global '" + identificador + "' ya está definida.";
+            parser.reportarErrSem(mensaje);
+        } else {
+            ambitoGlobal.put(identificador, tipo);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(identificador, tipo, "global", null);
+            System.out.println("Variable global '" + identificador + "' registrada como '" + tipo + "' en el ámbito global.");
+        }
+    }
+:}
+|
+
+
+    T_dato LISTA_IDENTIFICADORES Asignacion EXP PuntoComa 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value;
+    String listaIdentificadores = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value.toString();
+
+    System.out.println("Declarando variables globales de tipo '" + tipo + "' con identificadores: " + listaIdentificadores + " y valor: " + valor);
+
+    // Obtener el ámbito global
+    Map<String, String> ambitoGlobal = parser.pilaSemantica.firstElement();
+    String[] identificadores = listaIdentificadores.split(", ");
+
+    for (String identificador : identificadores) {
+        if (parser.tablaSimbolos.buscarSimboloPRUEBA(identificador, "global") != null) {
+            System.err.println("Error semántico: Variable global '" + identificador + "' ya está definida.");
+            String mensaje = "Error semántico: Variable global '" + identificador + "' ya está definida.";
+            parser.reportarErrSem(mensaje);
+        } else {
+            ambitoGlobal.put(identificador, tipo);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(identificador, tipo, "global", valor);
+            System.out.println("Variable global '" + identificador + "' registrada como '" + tipo + "' en el ámbito global con valor: " + valor);
+        }
+    }
+:}
+|
+
+
+    Const T_dato LISTA_IDENTIFICADORES Asignacion EXP PuntoComa 
+{:
+    String tipo = "const " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value);
+    String listaIdentificadores = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value.toString();
+
+    System.out.println("Declarando variables globales de tipo '" + tipo + "' con identificadores: " + listaIdentificadores + " y valor: " + valor);
+
+    // Obtener el ámbito global
+    Map<String, String> ambitoGlobal = parser.pilaSemantica.firstElement();
+    String[] identificadores = listaIdentificadores.split(", ");
+
+    for (String identificador : identificadores) {
+        if (parser.tablaSimbolos.buscarSimboloPRUEBA(identificador, "global") != null) {
+            System.err.println("Error semántico: Variable global '" + identificador + "' ya está definida.");
+            String mensaje = "Error semántico: Variable global '" + identificador + "' ya está definida.";
+            parser.reportarErrSem(mensaje);
+        } else {
+            ambitoGlobal.put(identificador, tipo);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(identificador, tipo, "global", valor);
+            System.out.println("Variable global '" + identificador + "' registrada como '" + tipo + "' en el ámbito global con valor: " + valor);
+        }
+    }
+:}
+|
+
+
+    Long T_dato LISTA_IDENTIFICADORES Asignacion EXP PuntoComa 
+{:
+    String tipo = "long " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value);
+    String listaIdentificadores = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value.toString();
+
+    System.out.println("Declarando variables globales de tipo '" + tipo + "' con identificadores: " + listaIdentificadores + " y valor: " + valor);
+
+    // Obtener el ámbito global
+    Map<String, String> ambitoGlobal = parser.pilaSemantica.firstElement();
+    String[] identificadores = listaIdentificadores.split(", ");
+
+    for (String identificador : identificadores) {
+        if (parser.tablaSimbolos.buscarSimboloPRUEBA(identificador, "global") != null) {
+            System.err.println("Error semántico: Variable global '" + identificador + "' ya está definida.");
+            String mensaje = "Error semántico: Variable global '" + identificador + "' ya está definida.";
+            parser.reportarErrSem(mensaje);
+        } else {
+            ambitoGlobal.put(identificador, tipo);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(identificador, tipo, "global", valor);
+            System.out.println("Variable global '" + identificador + "' registrada como '" + tipo + "' en el ámbito global con valor: " + valor);
+        }
+    }
+:}
+|
+
+
+    Long LISTA_IDENTIFICADORES Asignacion EXP PuntoComa 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value;
+    String listaIdentificadores = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value.toString();
+
+    System.out.println("Declarando variables globales de tipo '" + tipo + "' con identificadores: " + listaIdentificadores + " y valor: " + valor);
+
+    // Obtener el ámbito global
+    Map<String, String> ambitoGlobal = parser.pilaSemantica.firstElement();
+    String[] identificadores = listaIdentificadores.split(", ");
+
+    for (String identificador : identificadores) {
+        if (parser.tablaSimbolos.buscarSimboloPRUEBA(identificador, "global") != null) {
+            System.err.println("Error semántico: Variable global '" + identificador + "' ya está definida.");
+            String mensaje = "Error semántico: Variable global '" + identificador + "' ya está definida.";
+            parser.reportarErrSem(mensaje);
+        } else {
+            ambitoGlobal.put(identificador, tipo);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(identificador, tipo, "global", valor);
+            System.out.println("Variable global '" + identificador + "' registrada como '" + tipo + "' en el ámbito global con valor: " + valor);
+        }
+    }
+:}
+|
+
+    Long Long T_dato LISTA_IDENTIFICADORES Asignacion EXP PuntoComa 
+{:
+    String tipo = "long long " + (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value;  
+    String listaIdentificadores = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;  
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value; 
+
+    System.out.println("Declarando variables globales de tipo '" + tipo + "' con identificadores: " + listaIdentificadores + " y valor: " + valor);
+
+    // Obtener el ámbito global
+    Map<String, String> ambitoGlobal = parser.pilaSemantica.firstElement();
+    String[] identificadores = listaIdentificadores.split(", ");
+
+    for (String identificador : identificadores) {
+        if (parser.tablaSimbolos.buscarSimboloPRUEBA(identificador, "global") != null) {
+            System.err.println("Error semántico: Variable global '" + identificador + "' ya está definida.");
+            String mensaje = "Error semántico: Variable global '" + identificador + "' ya está definida.";
+            parser.reportarErrSem(mensaje);
+        } else {
+            ambitoGlobal.put(identificador, tipo);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(identificador, tipo, "global", valor);
+            System.out.println("Variable global '" + identificador + "' registrada como '" + tipo + "' en el ámbito global con valor: " + valor);
+        }
+    }
+:}
+|
+
+    Long Long LISTA_IDENTIFICADORES Asignacion EXP PuntoComa 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value;
+    String listaIdentificadores = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value.toString();
+
+    System.out.println("Declarando variables globales de tipo '" + tipo + " long' con identificadores: " + listaIdentificadores + " y valor: " + valor);
+
+    // Obtener el ámbito global
+    Map<String, String> ambitoGlobal = parser.pilaSemantica.firstElement();
+    String[] identificadores = listaIdentificadores.split(", ");
+
+    for (String identificador : identificadores) {
+        if (parser.tablaSimbolos.buscarSimboloPRUEBA(identificador, "global") != null) {
+            System.err.println("Error semántico: Variable global '" + identificador + "' ya está definida.");
+            String mensaje = "Error semántico: Variable global '" + identificador + "' ya está definida.";
+            parser.reportarErrSem(mensaje);
+        } else {
+            ambitoGlobal.put(identificador, tipo + " long");
+            parser.tablaSimbolos.agregarSimboloPRUEBA(identificador, tipo + " long", "global", valor);
+            System.out.println("Variable global '" + identificador + "' registrada como '" + tipo + "' en el ámbito global con valor: " + valor);
+        }
+    }
+:}
+|
+
+// ---------------------Errores con void -----------------------------------------------------------
+    Void LISTA_IDENTIFICADORES PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar variables tipo Void \n", null); :} |   
+    Long Void LISTA_IDENTIFICADORES PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar variables long tipo Void \n", null); :} |
+    Long Long Void LISTA_IDENTIFICADORES PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar variables long tipo Void \n", null); :} |
+    Void LISTA_IDENTIFICADORES Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar variables con void \n", null); :} |
+    Const Void LISTA_IDENTIFICADORES Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar const con void \n", null); :} |
+    Long Void LISTA_IDENTIFICADORES Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar variables long con void \n", null); :} |
+    Long Long Void LISTA_IDENTIFICADORES Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar variables long long con void \n", null); :} |
+    
+
+// --------------------Otros erroes ----------------------------------------------------------------
+
+    T_dato LISTA_IDENTIFICADORES error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en declaración global \n", null); :} |
+    Long LISTA_IDENTIFICADORES error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en declaración global \n", null); :} |
+    Long Long LISTA_IDENTIFICADORES error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en declaración global \n", null); :} |
+    
+    T_dato LISTA_IDENTIFICADORES Asignacion EXP error {: parser.syntax_error(cur_token); parser.report_error("Hubo error de sintaxis1 \n", null); :} |
+    Long LISTA_IDENTIFICADORES Asignacion EXP error {: parser.syntax_error(cur_token); parser.report_error("Hubo error de sintaxis2 \n", null); :} |
+    Long Long LISTA_IDENTIFICADORES Asignacion EXP error {: parser.syntax_error(cur_token); parser.report_error("Hubo error de sintaxis3 \n", null); :} |
+    Const T_dato LISTA_IDENTIFICADORES Asignacion EXP error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en declaración global \n", null); :} |
+    LISTA_IDENTIFICADORES Asignacion EXP PuntoComa  error{: parser.syntax_error(cur_token); parser.report_error("Falta tipo de dato \n", null); :} |
+
+    Const LISTA_IDENTIFICADORES Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta tipo de dato \n", null); :} |
+    T_dato Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta el identificador \n", null); :} |
+    Long Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta el identificador \n", null); :} |
+    Long Long Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta el identificador \n", null); :} |
+    Const T_dato Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta el identificador \n", null); :} |
+
+    T_dato LISTA_IDENTIFICADORES Asignacion PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta la expresion \n", null); :} |
+    Long LISTA_IDENTIFICADORES Asignacion PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta la expresion \n", null); :} |
+    Long Long LISTA_IDENTIFICADORES Asignacion PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta la expresion \n", null); :} |
+    Const T_dato LISTA_IDENTIFICADORES Asignacion PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta la expresion \n", null); :} |
+
+    T_dato LISTA_IDENTIFICADORES EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta la asignacion \n", null); :} |
+    Long LISTA_IDENTIFICADORES EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta la asignacion \n", null); :} |
+    Long Long LISTA_IDENTIFICADORES EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta la asignacion \n", null); :} |
+    Const T_dato LISTA_IDENTIFICADORES EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta la asignacion \n", null); :} | 
+
+    EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta la declaracion en variable global \n", null); :} |
+    PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("No se esperaba un ; fuera de una funcion \n", null); :} |
+    Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta el identificador \n", null); :} | 
+    LISTA_IDENTIFICADORES  error {: parser.syntax_error(cur_token); parser.report_error("Falta la asignacion de este identificador  \n", null); :} |
+
+    error T_dato {: parser.syntax_error(cur_token); parser.report_error("Falta el identificador  \n", null); :} |
+    error Long {: parser.syntax_error(cur_token); parser.report_error("Falta el identificador  \n", null); :} |
+    error Const {: parser.syntax_error(cur_token); parser.report_error("Falta el tipo de dato \n", null); :} |
+    Const T_dato error  {: parser.syntax_error(cur_token); parser.report_error("Falta el identificador, asignacion exp y puntoComa \n", null); :} |
+    Const Void error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar variables const con void \n", null); :} |
+    Void error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar variables void\n", null); :} |
+    Void PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("No se puede declarar un tipo con punto y coma \n", null); :}  
+  ;
+
+DFPE ::= DFPE VAR_IDENT ComaSimple error {: parser.syntax_error(cur_token); parser.report_error("Al parámetro introducido le falta el tipo de dato \n", null); :} 
+       | VAR_IDENT error {: parser.syntax_error(cur_token); parser.report_error("Al parámetro introducido le falta el tipo de dato \n", null); :} ;
+
+
+
+FUNCION ::= 
+    FUNCION T_dato LISTA_IDENTIFICADORES PARENTESISDEAYC
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Registrando función '" + nombre + "' de tipo '" + tipo + "'");
+
+    // Registrar la función en la tabla de símbolos
+    if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, "global") != null) {
+        System.err.println("Error semántico FUNCION: Función '" + nombre + "' ya está definida.");
+        String mensaje = "Error semántico: Función '" + nombre + "' ya está definida.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, "global", null);
+        System.out.println("Función '" + nombre + "' registrada en la tabla de símbolos.");
+        parser.registrarNombreAmbito(nombre);
+        parser.imprimirPilaNombresAmbitos();
+
+        // Crear un nuevo ámbito para las variables locales de la función
+        parser.nuevoAmbito();
+        System.out.println("Nuevo ámbito creado FUNCION.");
+
+        // Procesar los parámetros desde la pila
+        while (!parser.pilaParametros.isEmpty()) {
+            String parametro = parser.pilaParametros.pop();
+            String[] partes = parametro.split(" ");
+            String tipoParametro = partes[0];
+            String nombreParametro = partes[1];
+
+            // Registrar el parámetro en el ámbito local
+            parser.pilaSemantica.peek().put(nombreParametro, tipoParametro);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(nombreParametro, tipoParametro, nombre, null);
+            System.out.println("Parámetro '" + nombreParametro + "' registrado en el ámbito local.");
+        }
+        parser.enterContext("FUNCION");
+    }
+
+
+    
+:}
+ LLAVESAYC 
+{:
+    // Imprimir el estado de la pila antes de cerrar el ámbito
+    parser.imprimirPilaSemantica();
+
+    // Cerrar el ámbito actual y procesar variables locales
+    Map<String, String> ambitoActual = parser.cerrarAmbito();
+
+    parser.imprimirPilaSemantica();
+    pilaParametros.clear();
+    parser.exitContext();
+
+:}
+|
+
+    FUNCION Void LISTA_IDENTIFICADORES PARENTESISDEAYC 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Registrando función '" + nombre + "' de tipo '" + tipo + "'");
+
+    // Registrar la función en la tabla de símbolos
+    if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, "global") != null) {
+        System.err.println("Error semántico FUNCION: Función '" + nombre + "' ya está definida.");
+        String mensaje = "Error semántico: Función '" + nombre + "' ya está definida.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, "global", null);
+        System.out.println("Función '" + nombre + "' registrada en la tabla de símbolos.");
+        parser.registrarNombreAmbito(nombre);
+        parser.imprimirPilaNombresAmbitos();
+
+        // Crear un nuevo ámbito para las variables locales de la función
+        parser.nuevoAmbito();
+        System.out.println("Nuevo ámbito creado FUNCION.");
+
+        // Procesar los parámetros desde la pila
+        while (!parser.pilaParametros.isEmpty()) {
+            String parametro = parser.pilaParametros.pop();
+            String[] partes = parametro.split(" ");
+            String tipoParametro = partes[0];
+            String nombreParametro = partes[1];
+
+            // Registrar el parámetro en el ámbito local
+            parser.pilaSemantica.peek().put(nombreParametro, tipoParametro);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(nombreParametro, tipoParametro, nombre, null);
+            System.out.println("Parámetro '" + nombreParametro + "' registrado en el ámbito local.");
+        }
+
+        parser.enterContext("FUNCION");
+    }
+
+
+    
+:}
+LLAVESAYC 
+{:
+    // Imprimir el estado de la pila antes de cerrar el ámbito
+    parser.imprimirPilaSemantica();
+
+    // Cerrar el ámbito actual y procesar variables locales
+    Map<String, String> ambitoActual = parser.cerrarAmbito();
+
+    parser.imprimirPilaSemantica();
+    pilaParametros.clear();
+    parser.exitContext();
+:}
+|
+
+
+    FUNCION Long LISTA_IDENTIFICADORES PARENTESISDEAYC 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Registrando función '" + nombre + "' de tipo '" + tipo + "'");
+
+    // Registrar la función en la tabla de símbolos
+    if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, "global") != null) {
+        System.err.println("Error semántico FUNCION: Función '" + nombre + "' ya está definida.");
+        String mensaje = "Error semántico: Función '" + nombre + "' ya está definida.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, "global", null);
+        System.out.println("Función '" + nombre + "' registrada en la tabla de símbolos.");
+        parser.registrarNombreAmbito(nombre);
+        parser.imprimirPilaNombresAmbitos();
+
+        // Crear un nuevo ámbito para las variables locales de la función
+        parser.nuevoAmbito();
+        System.out.println("Nuevo ámbito creado FUNCION.");
+
+        // Procesar los parámetros desde la pila
+        while (!parser.pilaParametros.isEmpty()) {
+            String parametro = parser.pilaParametros.pop();
+            String[] partes = parametro.split(" ");
+            String tipoParametro = partes[0];
+            String nombreParametro = partes[1];
+
+            // Registrar el parámetro en el ámbito local
+            parser.pilaSemantica.peek().put(nombreParametro, tipoParametro);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(nombreParametro, tipoParametro, nombre, null);
+            System.out.println("Parámetro '" + nombreParametro + "' registrado en el ámbito local.");
+        }
+
+        parser.enterContext("FUNCION");
+    }
+
+
+    
+:}
+LLAVESAYC 
+{:
+    // Imprimir el estado de la pila antes de cerrar el ámbito
+    parser.imprimirPilaSemantica();
+
+    // Cerrar el ámbito actual y procesar variables locales
+    Map<String, String> ambitoActual = parser.cerrarAmbito();
+
+    parser.imprimirPilaSemantica();
+    pilaParametros.clear();
+    parser.exitContext();
+:}
+|
+    
+    T_dato LISTA_IDENTIFICADORES PARENTESISDEAYC ACCION_CREAR_AMBITO LLAVESAYC ACCION_CERRAR_AMBITO |
+
+    Void LISTA_IDENTIFICADORES PARENTESISDEAYC ACCION_CREAR_AMBITO LLAVESAYC ACCION_CERRAR_AMBITO |
+    Long LISTA_IDENTIFICADORES PARENTESISDEAYC ACCION_CREAR_AMBITO LLAVESAYC ACCION_CERRAR_AMBITO |
+
+    T_dato LISTA_IDENTIFICADORES LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Parentesis parametros \n", null); :} |
+    Void LISTA_IDENTIFICADORES LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Parentesis parametros \n", null); :} |
+    Long LISTA_IDENTIFICADORES LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Parentesis parametros \n", null); :} |
+
+    T_dato LISTA_IDENTIFICADORES PARENTESISDEAYC error {: parser.syntax_error(cur_token); parser.report_error("Llaves \n", null); :} |
+    Void LISTA_IDENTIFICADORES PARENTESISDEAYC error {: parser.syntax_error(cur_token); parser.report_error("Llaves \n", null); :} |
+    Long LISTA_IDENTIFICADORES PARENTESISDEAYC error {: parser.syntax_error(cur_token); parser.report_error("Llaves \n", null); :} |
+    FUNCION error LISTA_IDENTIFICADORES PARENTESISDEAYC LLAVESAYC  {: parser.syntax_error(cur_token); parser.report_error("Falta tipo \n", null); :} |
+    error LISTA_IDENTIFICADORES PARENTESISDEAYC LLAVESAYC  {: parser.syntax_error(cur_token); parser.report_error("Falta tipo \n", null); :} ;
+
+
+ACCION_CREAR_AMBITO ::= 
+{:
+
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Registrando función '" + nombre + "' de tipo '" + tipo + "'");
+
+    // Registrar la función en la tabla de símbolos
+    if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, "global") != null) {
+        System.err.println("Error semántico FUNCION: Función '" + nombre + "' ya está definida.");
+        String mensaje = "Error semántico: Función '" + nombre + "' ya está definida.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, "global", null);
+        System.out.println("Función '" + nombre + "' registrada en la tabla de símbolos.");
+        parser.registrarNombreAmbito(nombre);
+        parser.imprimirPilaNombresAmbitos();
+
+        // Crear un nuevo ámbito para las variables locales de la función
+        parser.nuevoAmbito();
+        System.out.println("Nuevo ámbito creado FUNCION.");
+
+        // Procesar los parámetros desde la pila
+        while (!parser.pilaParametros.isEmpty()) {
+            String parametro = parser.pilaParametros.pop();
+            String[] partes = parametro.split(" ");
+            String tipoParametro = partes[0];
+            String nombreParametro = partes[1];
+
+            // Registrar el parámetro en el ámbito local
+            parser.pilaSemantica.peek().put(nombreParametro, tipoParametro);
+            parser.tablaSimbolos.agregarSimboloPRUEBA(nombreParametro, tipoParametro, nombre, null);
+            System.out.println("Parámetro '" + nombreParametro + "' registrado en el ámbito local.");
+        }
+
+        parser.enterContext("FUNCION");
+
+    }
+:};
+
+
+ACCION_CERRAR_AMBITO ::=
+{:
+    // Imprimir el estado de la pila antes de cerrar el ámbito
+    parser.imprimirPilaSemantica();
+
+    // Cerrar el ámbito actual y procesar variables locales
+    Map<String, String> ambitoActual = parser.cerrarAmbito();
+
+    parser.imprimirPilaSemantica();
+    pilaParametros.clear();
+    parser.exitContext();
+:};
+
+
+// Definición de la lista de expresiones para write
+
+ReadStatement ::= 
+    Read ParentesisA LISTA_IDENTIFICADORES ParentesisC PuntoComa |
+    Read ParentesisA ParentesisC PuntoComa |
+    Read PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Faltan parentesis y su expresion  \n", null); :} |
+    Read ParentesisA LISTA_IDENTIFICADORES error {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de paréntesis o presenta caracteres invalidos en sentencia read \n", null); :} |
+    Read ParentesisA error {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de paréntesis o presenta caracteres invalidos en sentencia read \n", null); :} |
+    Read ParentesisA LISTA_IDENTIFICADORES ParentesisC error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en sentencia read \n", null); :} |
+    Read ParentesisA ParentesisC error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en sentencia read \n", null); :}
+;
+
+WriteStatement ::=
+    
+    Write ParentesisA LISTA_EXPRESIONES ParentesisC PuntoComa |
+    Write ParentesisA LISTA_EXPRESIONES ParentesisC error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en sentencia write \n", null); :} |
+    Write ParentesisA LISTA_EXPRESIONES error {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de paréntesis en sentencia write \n", null); :} |
+    Write ParentesisA ParentesisC PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Falta un parametro en sentencia Write \n", null); :} |
+    Write ParentesisA ParentesisC error {: parser.syntax_error(cur_token); parser.report_error("Falta un parametro en Sentencia Write \n", null); :} |
+    Write ParentesisA error {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de parentesis en Sentencia Write \n", null); :} |
+    Write error PuntoComa  {: parser.syntax_error(cur_token); parser.report_error("No se le han definido los parametros a la funcion Write \n", null); :}
+;
+
+LISTA_EXPRESIONES ::= 
+    EXP |
+    EXP ComaSimple LISTA_EXPRESIONES |
+    EXP LISTA_EXPRESIONES error {: parser.syntax_error(cur_token); parser.report_error("Falta coma simple en sentencia de parámetros \n", null); :}|
+ComaSimple error {: parser.syntax_error(cur_token); parser.report_error("Se esperaba una expresion \n", null); :}
+;
+
+FUNCION_LLAMADA ::= FUNC_IDENT ;
+
+CUERPO_FUNCION ::= LISTA_DECLARACIONES | SENTENCIA | LISTA_DECLARACIONES SENTENCIA;
+
+LISTA_IDENTIFICADORES ::= VAR_IDENT ComaSimple LISTA_IDENTIFICADORES 
+{:
+    // Extraer el identificador actual
+    String identificadorActual = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top - 2)).value;
+
+    // Extraer el resultado de la lista previa
+    String listaPrev = (String) ((Symbol) CUP$Sintax$stack.peek()).value;
+
+    // Propagar el resultado hacia arriba
+    RESULT = identificadorActual + ", " + listaPrev;
+:}
+    | 
+    VAR_IDENT
+{:
+    RESULT = ((Symbol) CUP$Sintax$stack.peek()).value; // Retorna directamente el identificador
+:};
+
+LISTA_DECLARACIONES ::= LISTA_DECLARACIONES DECLARACION | DECLARACION;
+
+LISTA_PFUNCION ::= 
+    DECLARACION_PFUNCION 
+    | DECLARACION_PFUNCION ComaSimple LISTA_PFUNCION 
+    |error ComaSimple LISTA_PFUNCION {: parser.syntax_error(cur_token); parser.report_error("No se definieron los parámetros de la función \n", null); :}
+    |  EXP ComaSimple LISTA_PFUNCION{: parser.syntax_error(cur_token); parser.report_error("Parametro no esperado \n", null); :} 
+    | EXP error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | IF ComaSimple error LISTA_PFUNCION  {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | error IF {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | IF_ELSE ComaSimple error LISTA_PFUNCION  {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | error IF_ELSE {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | ELSE ComaSimple error LISTA_PFUNCION  {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | error ELSE {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | WHILE ComaSimple LISTA_PFUNCION  {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | FOR ComaSimple  LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | SWITCH_STATEMENT ComaSimple LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | BREAK_STATEMENT ComaSimple LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | DEFAULT_STATEMENT ComaSimple LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | CASE_STATEMENT ComaSimple LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | CONTINUE_STATEMENT ComaSimple LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | RETURN_STATEMENT ComaSimple LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | DO_WHILE ComaSimple LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | ReadStatement ComaSimple LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    | WriteStatement ComaSimple LISTA_PFUNCION error {: parser.syntax_error(cur_token); parser.report_error(" Parametro no esperado \n", null); :}
+    
+;
+    
+DECLARACION_PFUNCION ::= 
+    T_dato VAR_IDENT
+{:
+    // Retornar "tipo nombre"
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    System.out.println("NOMBRE Y TIPO DEL PARAMETRO" + nombre + " tipo: " + tipo);
+    RESULT = tipo + " " + nombre;
+
+    parser.pilaParametros.push((String) RESULT);
+:}
+    | T_dato error {: parser.syntax_error(cur_token); parser.report_error("Falta el identificador  del tipo de dato en parametros de la funcion  \n", null); :};
+
+
+SENTENCIA ::=
+    
+    SENTENCIA DECLARACION |
+    DECLARACION |
+    SENTENCIA IF |
+    IF |
+    SENTENCIA IF_ELSE |
+    IF_ELSE |
+    SENTENCIA WHILE |
+    WHILE |
+    SENTENCIA DO_WHILE |
+    DO_WHILE |
+    SENTENCIA FOR |
+    FOR |
+    SENTENCIA ReadStatement |
+    ReadStatement |
+    SENTENCIA WriteStatement |
+    WriteStatement |
+    SENTENCIA SWITCH_STATEMENT |
+    SWITCH_STATEMENT |
+    SENTENCIA BREAK_STATEMENT |
+    BREAK_STATEMENT |
+    SENTENCIA CONTINUE_STATEMENT |
+    CONTINUE_STATEMENT |
+    SENTENCIA RETURN_STATEMENT |
+    RETURN_STATEMENT |
+    SENTENCIA ELSE |
+    ELSE 
+      ;
+
+FUNCION_LLAMADA_LIST ::=
+FUNCION_LLAMADA PuntoComa %prec PuntoComa 
+;
+SENTENCIA_BOOLEANA ::= 
+    EXP
+;
+
+DECLARACION ::= 
+    Const T_dato LISTA_IDENTIFICADORES Asignacion EXP PuntoComa 
+{:
+    String tipo = "const " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value);
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Declarando variable '" + nombre + "' de tipo '" + tipo + "' con valor '" + valor + "'");
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), valor);
+        System.out.println("Variable '" + nombre + "' registrada en el ámbito actual con valor: '" + valor + "'");
+    }
+:}
+|
+
+
+    Long T_dato LISTA_IDENTIFICADORES Asignacion EXP PuntoComa 
+{:
+    String tipo = "long " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value);
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Declarando variable '" + nombre + "' de tipo '" + tipo + "' con valor '" + valor + "'");
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), valor);
+        System.out.println("Variable '" + nombre + "' registrada en el ámbito actual con valor: '" + valor + "'");
+    }
+:}
+|
+
+
+    Long Long T_dato LISTA_IDENTIFICADORES Asignacion EXP PuntoComa 
+{:
+    String tipo = "long long " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value);
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Declarando variable '" + nombre + "' de tipo '" + tipo + "' con valor '" + valor + "'");
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), valor);
+        System.out.println("Variable '" + nombre + "' registrada en el ámbito actual con valor: '" + valor + "'");
+    }
+:}
+|
+
+
+    T_dato VAR_IDENT PuntoComa 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Accediendo a identificador: " + nombre);
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico DECLARACION: Variable local '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), null);
+        System.out.println("Variable local '" + nombre + "' registrada como '" + tipo + "' en el ámbito " + parser.obtenerNombreAmbitoActual());
+    }
+:}
+|
+
+
+    Const T_dato VAR_IDENT PuntoComa 
+{:
+    String tipo = "const " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value);
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Accediendo a identificador: " + nombre);
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico DECLARACION: Variable local '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), null);
+        System.out.println("Variable local '" + nombre + "' registrada como '" + tipo + "' en el ámbito " + parser.obtenerNombreAmbitoActual());
+    }
+:}
+|
+
+
+    Long VAR_IDENT PuntoComa 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Accediendo a identificador: " + nombre);
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico DECLARACION: Variable local '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), null);
+        System.out.println("Variable local '" + nombre + "' registrada como '" + tipo + "' en el ámbito " + parser.obtenerNombreAmbitoActual());
+    }
+:}
+|
+
+
+    Long Long VAR_IDENT PuntoComa 
+{:
+    String tipo = "long " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value);
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Accediendo a identificador: " + nombre);
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico DECLARACION: Variable local '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), null);
+        System.out.println("Variable local '" + nombre + "' registrada como '" + tipo + "' en el ámbito " + parser.obtenerNombreAmbitoActual());
+    }
+:}
+|
+
+
+    Long T_dato VAR_IDENT PuntoComa 
+{:
+    String tipo = "long " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value);
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Accediendo a identificador: " + nombre);
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico DECLARACION: Variable local '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), null);
+        System.out.println("Variable local '" + nombre + "' registrada como '" + tipo + "' en el ámbito " + parser.obtenerNombreAmbitoActual());
+    }
+:}
+|
+
+
+    Long Long T_dato VAR_IDENT PuntoComa 
+{:
+    String tipo = "long long " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value);
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Accediendo a identificador: " + nombre);
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico DECLARACION: Variable local '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), null);
+        System.out.println("Variable local '" + nombre + "' registrada como '" + tipo + "' en el ámbito " + parser.obtenerNombreAmbitoActual());
+    }
+:}
+|
+
+
+    FUNCION_LLAMADA_LIST  |
+
+    T_dato VAR_IDENT Asignacion EXP PuntoComa 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value;
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Declarando variable '" + nombre + "' de tipo '" + tipo + "' con valor '" + valor + "'");
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), valor);
+        System.out.println("Variable '" + nombre + "' registrada en el ámbito actual con valor: '" + valor + "'");
+    }
+:}
+|
+
+
+    Long VAR_IDENT Asignacion EXP PuntoComa 
+{:
+    String tipo = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value;
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Declarando variable '" + nombre + "' de tipo '" + tipo + "' con valor '" + valor + "'");
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), valor);
+        System.out.println("Variable '" + nombre + "' registrada en el ámbito actual con valor: '" + valor + "'");
+    }
+:}
+|
+
+
+    Long Long VAR_IDENT Asignacion EXP PuntoComa 
+{:
+    String tipo = "long " + ((String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-4)).value);
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Declarando variable '" + nombre + "' de tipo '" + tipo + "' con valor '" + valor + "'");
+
+    // Registrar en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+    if (ambitoActual.containsKey(nombre)) {
+        System.err.println("Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida en este ámbito.";
+        parser.reportarErrSem(mensaje);
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()) != null && 
+               parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, parser.obtenerNombreAmbitoActual()).ambito.equals("global")) {
+        System.err.println("Error semántico DECLARACION: Variable '" + nombre + "' ya está definida como global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' ya está definida como global.";
+        parser.reportarErrSem(mensaje);
+    } else {
+        ambitoActual.put(nombre, tipo);
+        parser.tablaSimbolos.agregarSimboloPRUEBA(nombre, tipo, parser.obtenerNombreAmbitoActual(), valor);
+        System.out.println("Variable '" + nombre + "' registrada en el ámbito actual con valor: '" + valor + "'");
+    }
+:}
+|
+
+   
+    T_dato VAR_IDENT Incremento PuntoComa |
+
+
+    VAR_IDENT AsignacionSuma EXP PuntoComa 
+{:
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Asignando valor a variable '" + nombre + "' con valor '" + valor + "'");
+
+    // Verificar si la variable está definida en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+
+    if (ambitoActual.containsKey(nombre)) {
+        // Actualizar el valor en el ámbito actual
+        parser.tablaSimbolos.actualizarValor(nombre, valor, parser.obtenerNombreAmbitoActual());
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito actual con valor: '" + valor + "'");
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, "global") != null) {
+        // Actualizar el valor en el ámbito global si existe
+        parser.tablaSimbolos.actualizarValor(nombre, valor, "global");
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito global con valor: '" + valor + "'");
+    } else {
+        // Error semántico si la variable no está definida
+        System.err.println("Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.";
+        parser.reportarErrSem(mensaje);
+    }
+:}
+|
+
+
+    VAR_IDENT AsignacionResta EXP PuntoComa
+{:
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Asignando valor a variable '" + nombre + "' con valor '" + valor + "'");
+
+    // Verificar si la variable está definida en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+
+    if (ambitoActual.containsKey(nombre)) {
+        // Actualizar el valor en el ámbito actual
+        parser.tablaSimbolos.actualizarValor(nombre, valor, parser.obtenerNombreAmbitoActual());
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito actual con valor: '" + valor + "'");
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, "global") != null) {
+        // Actualizar el valor en el ámbito global si existe
+        parser.tablaSimbolos.actualizarValor(nombre, valor, "global");
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito global con valor: '" + valor + "'");
+    } else {
+        // Error semántico si la variable no está definida
+        System.err.println("Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.";
+        parser.reportarErrSem(mensaje);
+    }
+:}
+|
+
+
+    VAR_IDENT AsignacionMultiplicacion EXP PuntoComa 
+{:
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Asignando valor a variable '" + nombre + "' con valor '" + valor + "'");
+
+    // Verificar si la variable está definida en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+
+    if (ambitoActual.containsKey(nombre)) {
+        // Actualizar el valor en el ámbito actual
+        parser.tablaSimbolos.actualizarValor(nombre, valor, parser.obtenerNombreAmbitoActual());
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito actual con valor: '" + valor + "'");
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, "global") != null) {
+        // Actualizar el valor en el ámbito global si existe
+        parser.tablaSimbolos.actualizarValor(nombre, valor, "global");
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito global con valor: '" + valor + "'");
+    } else {
+        // Error semántico si la variable no está definida
+        System.err.println("Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.";
+        parser.reportarErrSem(mensaje);
+    }
+:}
+|
+
+
+    VAR_IDENT AsignacionDivision EXP PuntoComa 
+{:
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Asignando valor a variable '" + nombre + "' con valor '" + valor + "'");
+
+    // Verificar si la variable está definida en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+
+    if (ambitoActual.containsKey(nombre)) {
+        // Actualizar el valor en el ámbito actual
+        parser.tablaSimbolos.actualizarValor(nombre, valor, parser.obtenerNombreAmbitoActual());
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito actual con valor: '" + valor + "'");
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, "global") != null) {
+        // Actualizar el valor en el ámbito global si existe
+        parser.tablaSimbolos.actualizarValor(nombre, valor, "global");
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito global con valor: '" + valor + "'");
+    } else {
+        // Error semántico si la variable no está definida
+        System.err.println("Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.";
+        parser.reportarErrSem(mensaje);
+    }
+:}
+|
+
+
+    VAR_IDENT Incremento PuntoComa |
+    VAR_IDENT Decremento PuntoComa |
+
+
+
+    VAR_IDENT Asignacion EXP PuntoComa
+{:
+    String nombre = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-3)).value;
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+
+    System.out.println("Asignando valor a variable '" + nombre + "' con valor '" + valor + "'");
+
+    // Verificar si la variable está definida en el ámbito actual
+    Map<String, String> ambitoActual = parser.pilaSemantica.peek();
+
+    if (ambitoActual.containsKey(nombre)) {
+        // Actualizar el valor en el ámbito actual
+        parser.tablaSimbolos.actualizarValor(nombre, valor, parser.obtenerNombreAmbitoActual());
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito actual con valor: '" + valor + "'");
+    } else if (parser.tablaSimbolos.buscarSimboloPRUEBA(nombre, "global") != null) {
+        // Actualizar el valor en el ámbito global si existe
+        parser.tablaSimbolos.actualizarValor(nombre, valor, "global");
+        System.out.println("Variable '" + nombre + "' actualizada en el ámbito global con valor: '" + valor + "'");
+    } else {
+        // Error semántico si la variable no está definida
+        System.err.println("Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.");
+        String mensaje = "Error semántico: Variable '" + nombre + "' no está definida en el ámbito actual ni en el global.";
+        parser.reportarErrSem(mensaje);
+    }
+:}
+|
+
+
+    T_dato VAR_IDENT error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en declaración local \n", null); :} |
+    T_dato VAR_IDENT Asignacion EXP error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en declaración \n", null); :} |
+    T_dato VAR_IDENT Incremento error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en declaración \n", null); :} |
+    T_dato Incremento VAR_IDENT error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en declaración \n", null); :} |
+    VAR_IDENT Asignacion EXP error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en declaración \n", null); :} |
+    EXP error PuntoComa   {: parser.syntax_error(cur_token); parser.report_error("Falta tipo de dato en declaracion local \n", null); :} | 
+    Const Void LISTA_IDENTIFICADORES Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("Void en constante \n", null); :} |
+    Void VAR_IDENT PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("void en identificador \n", null); :} |
+    Void VAR_IDENT Asignacion EXP PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("void en asignacion \n", null); :} |
+    Void VAR_IDENT Incremento PuntoComa error {: parser.syntax_error(cur_token); parser.report_error("void en incremento \n", null); :}
+   ;
+
+EXP ::= 
+    EXP Suma EXP 
+{:
+    String expIzquierda = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String expDerecha = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    if (expIzquierda == null || expDerecha == null) {
+        // No se puede realizar la operación debido a una expresión inválida
+        System.err.println("Error semántico: No se puede realizar la operación '" + expIzquierda + " + " + expDerecha + "' debido a una expresión no válida.");
+        String mensaje = "Error semántico: No se puede realizar la operación '" + expIzquierda + " + " + expDerecha + "' debido a una expresión no válida.";
+        parser.reportarErrSem(mensaje);
+        RESULT = null;
+    } else {
+        try {
+            // Intentar realizar la operación si ambas son numéricas
+            Double izquierda = Double.valueOf(expIzquierda);
+            Double derecha = Double.valueOf(expDerecha);
+            Double resultado = izquierda + derecha;
+
+            System.out.println("Constant folding: " + izquierda + " + " + derecha + " = " + resultado);
+            RESULT = String.valueOf(resultado); // Pasar el resultado evaluado
+        } catch (NumberFormatException e) {
+            // Si no son números, propagar la expresión sin evaluar
+            System.out.println("No se realizó constant folding: " + expIzquierda + " + " + expDerecha);
+            RESULT = expIzquierda + " + " + expDerecha;
+        }
+    }
+:}
+|
+
+
+    EXP Resta EXP 
+{:
+    String expIzquierda = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String expDerecha = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    if (expIzquierda == null || expDerecha == null) {
+        System.err.println("Error semántico: No se puede realizar la operación '" + expIzquierda + " - " + expDerecha + "' debido a una expresión no válida.");
+        String mensaje = "Error semántico: No se puede realizar la operación '" + expIzquierda + " - " + expDerecha + "' debido a una expresión no válida.";
+        parser.reportarErrSem(mensaje);
+        RESULT = null;
+    } else {
+        try {
+            Double izquierda = Double.valueOf(expIzquierda);
+            Double derecha = Double.valueOf(expDerecha);
+            Double resultado = izquierda - derecha;
+
+            System.out.println("Constant folding: " + izquierda + " - " + derecha + " = " + resultado);
+            RESULT = String.valueOf(resultado);
+        } catch (NumberFormatException e) {
+            System.out.println("No se realizó constant folding: " + expIzquierda + " - " + expDerecha);
+            RESULT = expIzquierda + " - " + expDerecha;
+        }
+    }
+:}
+|
+
+
+    EXP Multiplicacion EXP 
+{:
+    String expIzquierda = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String expDerecha = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    if (expIzquierda == null || expDerecha == null) {
+        System.err.println("Error semántico: No se puede realizar la operación '" + expIzquierda + " * " + expDerecha + "' debido a una expresión no válida.");
+        String mensaje = "Error semántico: No se puede realizar la operación '" + expIzquierda + " * " + expDerecha + "' debido a una expresión no válida.";
+        parser.reportarErrSem(mensaje);
+        RESULT = null;
+    } else {
+        try {
+            Double izquierda = Double.valueOf(expIzquierda);
+            Double derecha = Double.valueOf(expDerecha);
+            Double resultado = izquierda * derecha;
+
+            System.out.println("Constant folding: " + izquierda + " * " + derecha + " = " + resultado);
+            RESULT = String.valueOf(resultado);
+        } catch (NumberFormatException e) {
+            System.out.println("No se realizó constant folding: " + expIzquierda + " * " + expDerecha);
+            RESULT = expIzquierda + " * " + expDerecha;
+        }
+    }
+:}
+|
+
+
+    EXP Division EXP 
+{:
+    String expIzquierda = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String expDerecha = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    if (expIzquierda == null || expDerecha == null) {
+        System.err.println("Error semántico: No se puede realizar la operación '" + expIzquierda + " / " + expDerecha + "' debido a una expresión no válida.");
+        String mensaje = "Error semántico: No se puede realizar la operación '" + expIzquierda + " / " + expDerecha + "' debido a una expresión no válida.";
+        parser.reportarErrSem(mensaje);
+        RESULT = null;
+    } else {
+        try {
+            Double izquierda = Double.valueOf(expIzquierda);
+            Double derecha = Double.valueOf(expDerecha);
+
+            if (derecha == 0) {
+                System.err.println("Error semántico: División entre cero.");
+                String mensaje = "Error semántico: División entre cero.";
+                parser.reportarErrSem(mensaje);
+                RESULT = null;
+            } else {
+                Double resultado = izquierda / derecha;
+
+                System.out.println("Constant folding: " + izquierda + " / " + derecha + " = " + resultado);
+                RESULT = String.valueOf(resultado);
+            }
+        } catch (NumberFormatException e) {
+            System.out.println("No se realizó constant folding: " + expIzquierda + " / " + expDerecha);
+            RESULT = expIzquierda + " / " + expDerecha;
+        }
+    }
+:}
+|
+
+
+    EXP Modulo EXP 
+{:
+    String expIzquierda = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String expDerecha = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    if (expIzquierda == null || expDerecha == null) {
+        System.err.println("Error semántico: No se puede realizar la operación '" + expIzquierda + " % " + expDerecha + "' debido a una expresión no válida.");
+        String mensaje = "Error semántico: No se puede realizar la operación '" + expIzquierda + " % " + expDerecha + "' debido a una expresión no válida.";
+        parser.reportarErrSem(mensaje);
+        RESULT = null;
+    } else {
+        try {
+            Double izquierda = Double.valueOf(expIzquierda);
+            Double derecha = Double.valueOf(expDerecha);
+
+            if (derecha == 0) {
+                System.err.println("Error semántico: Módulo con divisor cero.");
+                String mensaje = "Error semántico: Módulo con divisor cero.";
+                parser.reportarErrSem(mensaje);
+                RESULT = null;
+            } else {
+                Double resultado = izquierda % derecha;
+
+                System.out.println("Constant folding: " + izquierda + " % " + derecha + " = " + resultado);
+                RESULT = String.valueOf(resultado);
+            }
+        } catch (NumberFormatException e) {
+            System.out.println("No se realizó constant folding: " + expIzquierda + " % " + expDerecha);
+            RESULT = expIzquierda + " % " + expDerecha;
+        }
+    }
+:}
+|
+
+
+    EXP And EXP 
+{:
+    String expIzquierda = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String expDerecha = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    if (expIzquierda == null || expDerecha == null) {
+        System.err.println("Error semántico: No se puede realizar la operación lógica '" + expIzquierda + " && " + expDerecha + "' debido a una expresión no válida.");
+        String mensaje = "Error semántico: No se puede realizar la operación lógica'" + expIzquierda + " && " + expDerecha + "' debido a una expresión no válida.";
+        parser.reportarErrSem(mensaje);
+        RESULT = null;
+    } else {
+        try {
+            // Convertir a enteros y realizar la operación lógica
+            Integer izquierda = Integer.valueOf(expIzquierda);
+            Integer derecha = Integer.valueOf(expDerecha);
+            Integer resultado = (izquierda != 0 && derecha != 0) ? 1 : 0;
+
+            System.out.println("Constant folding: " + izquierda + " && " + derecha + " = " + resultado);
+            RESULT = String.valueOf(resultado);
+        } catch (NumberFormatException e) {
+            // Si no son números, propagar la expresión sin evaluar
+            System.out.println("No se realizó constant folding: " + expIzquierda + " && " + expDerecha);
+            RESULT = expIzquierda + " && " + expDerecha;
+        }
+    }
+:}
+|
+
+
+    EXP Or EXP 
+{:
+    String expIzquierda = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String expDerecha = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    if (expIzquierda == null || expDerecha == null) {
+        System.err.println("Error semántico: No se puede realizar la operación lógica '" + expIzquierda + " || " + expDerecha + "' debido a una expresión no válida.");
+        String mensaje = "Error semántico: No se puede realizar la operación lógica'" + expIzquierda + " || " + expDerecha + "' debido a una expresión no válida.";
+        parser.reportarErrSem(mensaje);
+        RESULT = null;
+    } else {
+        try {
+            // Convertir a enteros y realizar la operación lógica
+            Integer izquierda = Integer.valueOf(expIzquierda);
+            Integer derecha = Integer.valueOf(expDerecha);
+            Integer resultado = (izquierda != 0 || derecha != 0) ? 1 : 0;
+
+            System.out.println("Constant folding: " + izquierda + " || " + derecha + " = " + resultado);
+            RESULT = String.valueOf(resultado);
+        } catch (NumberFormatException e) {
+            // Si no son números, propagar la expresión sin evaluar
+            System.out.println("No se realizó constant folding: " + expIzquierda + " || " + expDerecha);
+            RESULT = expIzquierda + " || " + expDerecha;
+        }
+    }
+:}
+|
+
+
+    Not EXP |
+
+
+    EXP Op_relacional EXP 
+{:
+    String expIzquierda = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-2)).value;
+    String operador = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top-1)).value;
+    String expDerecha = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    if (expIzquierda == null || expDerecha == null) {
+        System.err.println("Error semántico: No se puede realizar la operación relacional debido a una expresión no válida.");
+        String mensaje = "Error semántico: No se puede realizar la operación relacional debido a una expresión no válida.";
+        parser.reportarErrSem(mensaje);
+        RESULT = null;
+    } else {
+        try {
+            // Convertir ambos operandos a números
+            Double izquierda = Double.valueOf(expIzquierda);
+            Double derecha = Double.valueOf(expDerecha);
+            boolean resultado;
+
+            // Realizar la operación relacional
+            switch (operador) {
+                case "==":
+                    resultado = izquierda.equals(derecha);
+                    break;
+                case ">":
+                    resultado = izquierda > derecha;
+                    break;
+                case ">=":
+                    resultado = izquierda >= derecha;
+                    break;
+                case "<":
+                    resultado = izquierda < derecha;
+                    break;
+                case "<=":
+                    resultado = izquierda <= derecha;
+                    break;
+                case "!=":
+                    resultado = !izquierda.equals(derecha);
+                    break;
+                default:
+                    throw new RuntimeException("Operador no reconocido: " + operador);
+            }
+
+            // Convertir el resultado booleano a formato C (0 o 1)
+            int valorResultado = resultado ? 1 : 0;
+            System.out.println("Constant folding: " + expIzquierda + " " + operador + " " + expDerecha + " = " + valorResultado);
+            RESULT = String.valueOf(valorResultado);
+        } catch (NumberFormatException e) {
+            // Si no son números, propagar la expresión sin evaluar
+            System.out.println("No se realizó constant folding: " + expIzquierda + " " + operador + " " + expDerecha);
+            RESULT = expIzquierda + " " + operador + " " + expDerecha;
+        }
+    }
+:}
+|
+
+
+    FUNCION_LLAMADA |
+
+
+    VAR_IDENT 
+{:
+    String nombreVariable = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+
+    // Buscar en el ámbito actual o global
+    TablaSimbolos.Simbolo simbolo = parser.tablaSimbolos.buscarSimboloPRUEBA(nombreVariable, parser.obtenerNombreAmbitoActual());
+    if (simbolo == null) {
+        simbolo = parser.tablaSimbolos.buscarSimboloPRUEBA(nombreVariable, "global");
+    }
+
+    if (simbolo == null) {
+        // La variable no está definida en ningún ámbito
+        System.err.println("Error semántico: Variable '" + nombreVariable + "' no está definida.");
+        String mensaje = "Error semántico: Variable '" + nombreVariable + "' no está definida.";
+        parser.reportarErrSem(mensaje);
+        RESULT = null; // No propagar valor
+    } else {
+        // Propagar el valor o el nombre de la variable si no tiene un valor asignado
+        String valor = simbolo.valor != null ? simbolo.valor : nombreVariable;
+        System.out.println("Accediendo a variable definida: " + nombreVariable + " con valor: " + valor);
+        RESULT = valor;
+    }
+:}
+|
+
+
+    Numero 
+{:
+    // Extraer y propagar el valor numérico
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+    System.out.println("Valor numérico: " + valor);
+    RESULT = valor; // Pasar el valor numérico hacia arriba
+:}
+|
+
+
+    Literal 
+{:
+    // Extraer y propagar el valor literal
+    String valor = (String) ((Symbol) CUP$Sintax$stack.elementAt(CUP$Sintax$top)).value;
+    System.out.println("Valor literal: " + valor);
+    RESULT = valor; // Pasar el valor literal hacia arriba
+:}
+|
+
+    EXP Suma error {: parser.syntax_error(cur_token); parser.report_error("tipo de expresion invalida \n", null); :} | 
+    EXP Resta error {: parser.syntax_error(cur_token); parser.report_error("tipo de expresion invalida \n", null); :} |
+    EXP Multiplicacion error {: parser.syntax_error(cur_token); parser.report_error("tipo de expresion invalida \n", null); :} |
+    EXP Division error {: parser.syntax_error(cur_token); parser.report_error("tipo de expresion invalida \n", null); :} |
+    EXP Modulo error {: parser.syntax_error(cur_token); parser.report_error("tipo de expresion invalida \n", null); :} |
+    EXP And error {: parser.syntax_error(cur_token); parser.report_error("tipo de expresion invalida \n", null); :} |
+    EXP Or error {: parser.syntax_error(cur_token); parser.report_error("tipo de expresion invalida \n", null); :} |
+    Not error {: parser.syntax_error(cur_token); parser.report_error("tipo de expresion invalida \n", null); :} |
+    EXP Op_relacional error {: parser.syntax_error(cur_token); parser.report_error("tipo de expresion invalida \n", null); :} 
+  
+;
+
+FUNCIONSIMPLE ::= Identificador ParentesisA EXP ParentesisC | LISTA_IDENTIFICADORES;
+
+VAR_IDENT ::= Identificador
+{:
+    Symbol idSymbol = (Symbol) CUP$Sintax$stack.peek();
+    String nombre = idSymbol.value.toString();
+    System.out.println("Accediendo a identificador VAR: " + nombre);
+
+    // RESULT se utiliza únicamente para propagar el identificador
+    RESULT = nombre;
+:};
+
+
+
+FUNC_IDENT ::= Identificador ParentesisA LISTA_EXPRESIONES ParentesisC 
+    | Identificador ParentesisA ParentesisC
+    | Identificador ParentesisA error {: parser.syntax_error(cur_token); parser.report_error("Falta parentesisC en funcion_llamada \n", null); :}
+     
+;
+                
+// Estructuras de control
+IF ::= 
+    If ParentesisA SENTENCIA_BOOLEANA ParentesisC LLAVESAYC |
+    If ParentesisA SENTENCIA_BOOLEANA LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de paréntesis en if \n", null); :} |
+    If ParentesisA SENTENCIA_BOOLEANA ParentesisC error {: parser.syntax_error(cur_token); parser.report_error("Faltan corchetes en if \n", null); :} |
+    If ParentesisA error ParentesisC LLAVESAYC  {: parser.syntax_error(cur_token); parser.report_error("Falta expresion en el if \n", null); :}|
+    If ParentesisA LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} |
+    If ParentesisC SENTENCIA_BOOLEANA LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} |
+    If ParentesisC LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} | 
+    If  SENTENCIA_BOOLEANA error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis en expresion \n", null); :} |
+    If  SENTENCIA_BOOLEANA  LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis en expresion \n", null); :}
+   ;
+  
+IF_ELSE ::= 
+     If ParentesisA SENTENCIA_BOOLEANA ParentesisC LLAVESAYC Else LLAVESAYC |
+    If ParentesisA SENTENCIA_BOOLEANA  LLAVESAYC Else LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de paréntesis en if \n", null); :} |
+    If ParentesisA SENTENCIA_BOOLEANA ParentesisC Else LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Faltan corchetes en if \n", null); :} |
+    If ParentesisA ParentesisC LLAVESAYC Else LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta expresion en el if \n", null); :} |
+    //If ParentesisA SENTENCIA_BOOLEANA LLAVESAYC Else LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} |
+    If ParentesisA LLAVESAYC error Else LLAVESAYC {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} |
+    If ParentesisC SENTENCIA_BOOLEANA LLAVESAYC Else LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} |
+    If ParentesisC LLAVESAYC Else LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} |
+    If error SENTENCIA_BOOLEANA ParentesisC LLAVESAYC Else LLAVESAYC error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} |
+     If ParentesisA SENTENCIA_BOOLEANA ParentesisC LLAVESAYC Else error {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} |
+     If error SENTENCIA_BOOLEANA LLAVESAYC ELSE LLAVESAYC  {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis  en parámetros \n", null); :} 
+;
+ ELSE ::=
+    Else error ParentesisA ParentesisC  {: parser.syntax_error(cur_token); parser.report_error("Falta paréntesis de cierre en parámetros \n", null); :} |
+     Else error LLAVESAYC  {: parser.syntax_error(cur_token); parser.report_error("No se permite else sin if \n", null); :} 
+  
+         
+;
+
+WHILE ::= 
+    // Casos correctos
+    While ParentesisA SENTENCIA_BOOLEANA ParentesisC LLAVESAYC |
+   
+    
+    // Errores en la estructura del while
+    While error LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la estructura del while - verifique paréntesis y condición\n", null); 
+    :} |
+    While ParentesisA error LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la condición del while\n", null); 
+    :} |
+    While error ParentesisC LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en el bloque del while - verifique las llaves\n", null); 
+    :} |
+    While error SENTENCIA_BOOLEANA ParentesisC LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en el bloque del while - verifique las llaves\n", null); 
+    :} |
+
+    While ParentesisA SENTENCIA_BOOLEANA error LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en el bloque del while - verifique las llaves\n", null); 
+    :} 
+;
+
+DO_WHILE ::= 
+    // Casos correctos
+    Do LLAVESAYC While ParentesisA SENTENCIA_BOOLEANA ParentesisC PuntoComa |
+    
+    // Errores en la primera parte (Do)
+    Do error While ParentesisA SENTENCIA_BOOLEANA ParentesisC PuntoComa {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en el bloque do - verifique las llaves\n", null); 
+    :} |
+    
+    // Errores en la segunda parte (While)
+    Do LLAVESAYC While error PuntoComa {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la condición del while\n", null); 
+    :} |
+    
+    // Error en el cierre de la sentencia
+    Do LLAVESAYC While ParentesisA SENTENCIA_BOOLEANA ParentesisC error {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la terminación del do-while - falta punto y coma\n", null);
+    :} |
+    
+        Do LLAVESAYC While error SENTENCIA_BOOLEANA  ParentesisC PuntoComa {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la terminación del do-while - falta parentesis Apertura\n", null); 
+    :} |
+    
+    Do LLAVESAYC While ParentesisA  SENTENCIA_BOOLEANA error PuntoComa {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la terminación del do-while - falta parentesis Apertura\n", null); 
+    :} |
+
+        Do LLAVESAYC While error  ParentesisC PuntoComa {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la terminación del do-while - falta parentesis Apertura\n", null); 
+    :} |
+    
+    Do LLAVESAYC While error ParentesisA  PuntoComa {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la terminación del do-while - falta parentesis Apertura\n", null); 
+    :} |
+    
+    Do LLAVESAYC While ParentesisA  error  {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la terminación del do-while - falta parentesis Apertura\n", null); 
+    :} |
+
+    Do LLAVESAYC While ParentesisC  error  {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la terminación del do-while - falta parentesis Apertura\n", null); 
+    :} 
+    
+  
+    
+;
+
+FOR ::= 
+    // Casos correctos
+    For ParentesisA SENTENCIA_FOR ParentesisC LLAVESAYC 
+|   For error LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la estructura del for - verifique paréntesis y componentes\n", null); 
+    :}
+|   For ParentesisA error ParentesisC LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en las expresiones del for\n", null); 
+    :} 
+|   For error ParentesisC LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en las expresiones del for\n", null); 
+    :}
+|   For ParentesisA error LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en las expresiones del for\n", null); 
+    :}
+|   For SENTENCIA_FOR error ParentesisC LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en las expresiones del for\n", null); 
+    :}
+|   For ParentesisA SENTENCIA_FOR error LLAVESAYC {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en las expresiones del for\n", null); 
+    :}
+|   For ParentesisA SENTENCIA_FOR ParentesisC error {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en el bloque del for - verifique las llaves\n", null); 
+    :}
+;
+
+SENTENCIA_FOR ::= 
+    T_dato VAR_IDENT Asignacion EXP PuntoComa EXP_BOOLEANA PuntoComa DECLARACION_FOR
+|   VAR_IDENT Asignacion EXP PuntoComa EXP_BOOLEANA PuntoComa DECLARACION_FOR
+
+   // Errores en la inicialización
+|    T_dato VAR_IDENT error EXP_BOOLEANA PuntoComa DECLARACION_FOR {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la inicialización del for", null); 
+    :} 
+    
+    // Errores en la condición
+|    T_dato VAR_IDENT Asignacion EXP PuntoComa error PuntoComa DECLARACION_FOR {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en la condición del for", null); 
+    :} 
+    
+    // Errores en el incremento/decremento
+|    T_dato VAR_IDENT Asignacion EXP PuntoComa EXP_BOOLEANA PuntoComa error {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en el incremento/decremento del for", null); 
+    :}
+   
+;
+
+DECLARACION_FOR ::= 
+    VAR_IDENT Asignacion EXP
+  | VAR_IDENT Incremento
+  | Incremento VAR_IDENT
+  | VAR_IDENT Decremento
+  | Decremento VAR_IDENT
+  | VAR_IDENT error {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error debe de poseer un incrementador", null); 
+    :}
+   
+;
+SWITCHPAC ::=
+   ParentesisA EXP_INT ParentesisC
+|   ParentesisA error ParentesisC {: parser.syntax_error(cur_token); parser.report_error("No pude dejarse vacio el parametro a validar \n", null); :}
+|   ParentesisA EXP_INT  error {: parser.syntax_error(cur_token); parser.report_error("Falta parentesis de parametro \n", null); :}
+|   ParentesisC EXP_INT  error {: parser.syntax_error(cur_token); parser.report_error("Falta parentesis de parametro \n", null); :}
+|    EXP_INT error ParentesisC {: parser.syntax_error(cur_token); parser.report_error("Falta parentesis de parametro \n", null); :}
+|   ParentesisA error {: parser.syntax_error(cur_token); parser.report_error("Falta parentesis de parametro \n", null); :}
+|   ParentesisC error {: parser.syntax_error(cur_token); parser.report_error("Falta parentesis de parametro \n", null); :}
+
+;
+
+SWITCHLAC ::=
+LlaveA CASE_STATEMENT_LIST  LlaveC 
+|   LlaveA CASE_STATEMENT_LIST DEFAULT_STATEMENT ERROR_DEFAULT  LlaveC 
+|   LlaveA DEFAULT_STATEMENT ERROR_DEFAULT LlaveC 
+|   LlaveA CASE_STATEMENT_LIST DEFAULT_STATEMENT LlaveC
+|   LlaveA LlaveC 
+|   LlaveA DEFAULT_STATEMENT LlaveC
+
+// Errores caso 1
+|   error CASE_STATEMENT_LIST LlaveC  {: parser.syntax_error(cur_token); parser.report_error("Falta llave apertura en switch \n", null); :}
+|   LlaveA CASE_STATEMENT_LIST error {: parser.syntax_error(cur_token); parser.report_error("Falta llave de cierre en switch \n", null); :}
+
+// Errores caso 2
+
+|   LlaveA CASE_STATEMENT_LIST DEFAULT_STATEMENT error {: parser.syntax_error(cur_token); parser.report_error("Falta llave de cierre en switch con case y default \n", null); :}
+|   error CASE_STATEMENT_LIST DEFAULT_STATEMENT LlaveC {: parser.syntax_error(cur_token); parser.report_error("Falta llave de apertura en switch con case y default \n", null); :}
+
+// Errores caso 3
+|   LlaveA error {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de paréntesis en switch \n", null); :}
+
+|   LlaveC error {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de paréntesis en switch \n", null); :}
+
+// Errores caso 4
+|   error DEFAULT_STATEMENT LlaveC  {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de paréntesis en switch \n", null); :}
+|   LlaveA DEFAULT_STATEMENT error {: parser.syntax_error(cur_token); parser.report_error("Falta cierre de paréntesis en switch \n", null); :}
+
+;
+
+SWITCH_STATEMENT ::= 
+    Switch SWITCHPAC SWITCHLAC 
+|   Switch error SWITCHLAC   {: parser.syntax_error(cur_token); parser.report_error("Falta llaves en switch \n", null); :}
+|   Switch error SWITCHPAC   {: parser.syntax_error(cur_token); parser.report_error("Falta Parentesis en switch \n", null); :}
+;
+
+// Sentencia específica para el 'for'
+CASE_STATEMENT_LIST ::= 
+    CASE_STATEMENT |
+    CASE_STATEMENT CASE_STATEMENT_LIST 
+;
+
+CASE_STATEMENT ::= 
+    Case EXP_NUMEROS DosPuntos LlaveA SENTENCIA LlaveC
+|   Case EXP_NUMEROS DosPuntos SENTENCIA 
+|   Case EXP_NUMEROS DosPuntos PuntoComa
+|   Case EXP_NUMEROS error LlaveA SENTENCIA LlaveC {: parser.syntax_error(cur_token); parser.report_error("Faltan 2 puntos en el case \n", null); :}
+|   Case EXP_NUMEROS LlaveA SENTENCIA error {: parser.syntax_error(cur_token); parser.report_error("Falta llave de cierre en el case \n", null); :}
+|   Case EXP_NUMEROS error SENTENCIA LlaveC {: parser.syntax_error(cur_token); parser.report_error("Falta llave de apertura en el case \n", null); :}
+|   Case EXP_NUMEROS LlaveA error LlaveC {: parser.syntax_error(cur_token); parser.report_error("Falta sentencia en el case \n", null); :}
+|   Case EXP_NUMEROS DosPuntos error {: parser.syntax_error(cur_token); parser.report_error("Falta sentencia o punto y coma en case \n", null); :}
+|   Case error {: parser.syntax_error(cur_token); parser.report_error("Mal uso de sintaxis case revise su codigo \n", null); :}
+|   Case DosPuntos error {: parser.syntax_error(cur_token); parser.report_error("Mal uso de sintaxis case revise su codigo \n", null); :}
+;
+
+DEFAULT_STATEMENT ::=
+    Default DosPuntos SENTENCIA  |
+    Default DosPuntos LlaveA SENTENCIA LlaveC |
+    Default DosPuntos error SENTENCIA LlaveC  {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Falta llave de apertura \n", null); 
+    :} |
+    Default DosPuntos  LlaveA SENTENCIA error {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Falta llave de cierre \n", null); 
+    :} |
+    Default DosPuntos LlaveA LlaveC error{: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Falta sentencia \n", null); 
+    :} |
+    
+    Default DosPuntos error {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error en el cuerpo del default - sentencia inválida \n", null); 
+    :} |
+    Default error SENTENCIA PuntoComa {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Faltan dos puntos después de default \n", null); 
+    :} |
+    Default error {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Estructura incorrecta en default - revise la sintaxis \n", null); 
+    :}
+;
+ 
+BREAK_STATEMENT ::= 
+    Break PuntoComa 
+{:
+    parser.validateBreak(); // Validar contexto
+:}
+|
+    Break error {: 
+        parser.syntax_error(cur_token); 
+        parser.report_error("Error: Falta punto y coma después del break \n", null); 
+    :}
+;
+
+
+CONTINUE_STATEMENT ::= 
+    Continue PuntoComa 
+{:
+    parser.validateContinue(); // Validar contexto
+:}
+|
+    Continue error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en sentencia continue\n", null); :}
+;
+
+
+RETURN_STATEMENT ::= 
+    Return PuntoComa |
+    Return EXP PuntoComa |
+    Return error {: parser.syntax_error(cur_token); parser.report_error("Falta punto y coma en sentencia return \n", null); :}
+;
+
+EXP_INT ::= 
+    Decimal | Octal | Hexadecimal | Identificador 
+;
+EXP_NUMEROS ::= 
+            Decimal | Hexadecimal | Octal
+;
+EXP_BOOLEANA ::= SENTENCIA_BOOLEANA ;
+
+ERROR_DEFAULT ::= ERROR_DEFAULT DEFAULT_STATEMENT error {: parser.syntax_error(cur_token); parser.report_error("No se permite mas de un default en el switch \n", null); :}
+ | DEFAULT_STATEMENT {: parser.syntax_error(cur_token); parser.report_error("No se permite mas de un default en el switch \n", null); :}
+;
